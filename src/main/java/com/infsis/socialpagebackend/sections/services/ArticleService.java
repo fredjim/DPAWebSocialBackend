@@ -32,6 +32,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
 import java.util.Objects;
@@ -92,12 +93,8 @@ public class ArticleService {
                 .findAllByInstitutionId(tenantId)
                 .stream()
                 .filter(article -> !article.isDeleted())
-                .sorted((a, b) -> {
-                    if (a.getCreatedDate() == null && b.getCreatedDate() == null) return 0;
-                    if (a.getCreatedDate() == null) return 1;
-                    if (b.getCreatedDate() == null) return -1;
-                    return a.getCreatedDate().compareTo(b.getCreatedDate());
-                })
+                .sorted(Comparator.comparing(Article::getOrderIndex, Comparator.nullsLast(Comparator.naturalOrder()))
+                        .thenComparing(Article::getId, Comparator.nullsLast(Comparator.naturalOrder())))
                 .map(article -> articleMapper.toDTO(article))
                 .collect(Collectors.toList());
     }
@@ -109,26 +106,20 @@ public class ArticleService {
         }
 
         return articleRepository
-                .findAllByInstitutionId(tenantId)
+                .findBySectionOrdered(tenantId, sectionUuid)
                 .stream()
-                .filter(article -> {
-                    if (article == null || article.isDeleted()) return false;
-                    if (article.getSection() == null || article.getSection().getUuid() == null) return false;
-                    return article.getSection().getUuid().equals(sectionUuid);
-                })
-                .sorted((a, b) -> {
-                    if (a.getCreatedDate() == null && b.getCreatedDate() == null) return 0;
-                    if (a.getCreatedDate() == null) return 1;
-                    if (b.getCreatedDate() == null) return -1;
-                    return a.getCreatedDate().compareTo(b.getCreatedDate());
-                })
                 .map(article -> articleMapper.toDTO(article))
                 .collect(Collectors.toList());
     }
 
+    @Transactional
     public ArticleDTO saveArticle(ArticleDTO articleDTO) {
 
         Section section = sectionRepository.findOneByUuid(articleDTO.getSection_id());
+        if (section != null) {
+            assertSameTenant(section.getInstitution() != null ? section.getInstitution().getUuid() : null,
+                    "Section", articleDTO.getSection_id());
+        }
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         String email = authentication.getName();
         Users user = userRepository.findByEmail(email)
@@ -136,8 +127,20 @@ public class ArticleService {
 
         ArticleDTO resDTO = new ArticleDTO();
         String tenantId = TenantContext.getCurrentTenant();
+        // Orden: posición explícita (haciendo espacio) o al final de la section
+        int orderIndex = 1;
+        if (section != null) {
+            Integer requested = articleDTO.getOrderIndex();
+            int max = articleRepository.findMaxOrderIndexBySectionUuid(section.getUuid());
+            orderIndex = requested != null ? Math.min(requested, max + 1) : max + 1;
+            if (requested != null) {
+                articleRepository.incrementOrderIndexFrom(section.getUuid(), orderIndex, null);
+            }
+        }
+
         Article stub = new Article();
         stub.setInstitutionId(tenantId);
+        stub.setOrderIndex(orderIndex);
         Article article = articleRepository.save(stub);
         if (section != null && user != null) {
             List<Media> medias = saveMedia(articleDTO.getMedias(), article);
@@ -170,8 +173,11 @@ public class ArticleService {
         if (article == null || article.isDeleted()) {
             throw new NotFoundException("Article", articleUuid);
         }
+        assertSameTenant(article.getInstitutionId(), "Article", articleUuid);
 
         ArticleDTO dto = articleMapper.toDTO(article);
+        String sectionUuid = article.getSection() != null ? article.getSection().getUuid() : null;
+        int oldOrderIndex = article.getOrderIndex();
 
         if (article.getArticle_medias() != null) {
             article.getArticle_medias().forEach(media -> {
@@ -191,6 +197,11 @@ public class ArticleService {
         }
 
         articleRepository.delete(article);
+
+        // Cerrar el hueco que deja el artículo eliminado en su section
+        if (sectionUuid != null) {
+            articleRepository.decrementOrderIndexAfter(sectionUuid, oldOrderIndex, articleUuid);
+        }
 
         log.warn("ARTICLE_ELIMINADO articleUuid={} titulo={}", articleUuid, dto.getTitle());
         return dto;
@@ -229,7 +240,24 @@ public class ArticleService {
         if (foundArticle == null || foundArticle.isDeleted()) {
             throw new NotFoundException("Article", articleUuid);
         }
-        
+        assertSameTenant(foundArticle.getInstitutionId(), "Article", articleUuid);
+
+        // Los artículos solo se reordenan dentro de su section: no se permite moverlos a otra
+        String currentSectionUuid = foundArticle.getSection() != null ? foundArticle.getSection().getUuid() : null;
+        if (articleDTO.getSection_id() != null && !articleDTO.getSection_id().equals(currentSectionUuid)) {
+            throw new IllegalArgumentException("No se puede mover un artículo a otra sección");
+        }
+        if (articleDTO.getOrderIndex() != null && !articleDTO.getOrderIndex().equals(foundArticle.getOrderIndex())) {
+            // Solo quien tiene REORDER_ARTICLE (ROOT/ADMIN) puede cambiar la posición
+            Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+            boolean canReorder = auth != null && auth.getAuthorities().stream()
+                    .anyMatch(a -> "REORDER_ARTICLE".equals(a.getAuthority()));
+            if (!canReorder) {
+                throw new org.springframework.security.access.AccessDeniedException("Sin permiso para reordenar artículos");
+            }
+            moveWithinSection(foundArticle, articleDTO.getOrderIndex());
+        }
+
         if (articleDTO.getMedias() != null) {
             Set<String> uuidsConservados = articleDTO.getMedias().stream()
                     .map(MediaDTO::getUuid)
@@ -291,11 +319,6 @@ public class ArticleService {
             saveLinks(articleDTO.getLinks(), foundArticle.getUuid());
         }
 
-        if (articleDTO.getSection_id() != null) {
-            Section section = sectionRepository.findOneByUuid(articleDTO.getSection_id());
-            foundArticle.setSection(section);
-        }
-
         if (articleDTO.getDate() != null) {
             foundArticle.setDate(articleDTO.getDate());
         }
@@ -308,6 +331,45 @@ public class ArticleService {
         return articleMapper.toDTO(articleRepository.findOneByUuid(articleUuid));
 
     }
+    /** Cambia la posición de un artículo dentro de su section (un solo request, el servidor desplaza el resto). */
+    @Transactional
+    public ArticleDTO reorderArticle(String articleUuid, int requestedOrderIndex) {
+        Article article = articleRepository.findOneByUuid(articleUuid);
+        if (article == null || article.isDeleted()) {
+            throw new NotFoundException("Article", articleUuid);
+        }
+        assertSameTenant(article.getInstitutionId(), "Article", articleUuid);
+
+        moveWithinSection(article, requestedOrderIndex);
+        articleRepository.saveAndFlush(article);
+
+        log.info("ARTICLE_REORDENADO articleUuid={} orderIndex={}", articleUuid, article.getOrderIndex());
+        return articleMapper.toDTO(article);
+    }
+
+    private void moveWithinSection(Article article, int requestedOrderIndex) {
+        if (article.getSection() == null) return;
+        String sectionUuid = article.getSection().getUuid();
+        int oldOrderIndex = article.getOrderIndex();
+
+        // Clamp al rango válido [1, total de artículos de la section] para no dejar huecos
+        int max = articleRepository.findMaxOrderIndexBySectionUuid(sectionUuid);
+        int newOrderIndex = Math.max(1, Math.min(requestedOrderIndex, Math.max(max, 1)));
+        if (newOrderIndex == oldOrderIndex) return;
+
+        articleRepository.decrementOrderIndexAfter(sectionUuid, oldOrderIndex, article.getUuid());
+        articleRepository.incrementOrderIndexFrom(sectionUuid, newOrderIndex, article.getUuid());
+        article.setOrderIndex(newOrderIndex);
+    }
+
+    // El recurso debe pertenecer al tenant del request. Se responde 404 para no filtrar su existencia.
+    private void assertSameTenant(String resourceInstitutionId, String resourceName, String uuid) {
+        if (TenantContext.isRoot()) return;
+        if (!Objects.equals(TenantContext.getCurrentTenant(), resourceInstitutionId)) {
+            throw new NotFoundException(resourceName, uuid);
+        }
+    }
+
     private String resolveDirectory(FileCategory category) {
         if (category == null) return PHOTOS_DIRECTORY;
         return switch (category) {

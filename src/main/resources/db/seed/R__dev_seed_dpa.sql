@@ -150,27 +150,27 @@ INSERT INTO public.section (id, uuid, institution_id, user_id, nav_item_id, name
 (300, 'fhc-sec-300-0000-0000-000000000300', 'dd000012-4000-4000-8000-000000000012', 'dd000300-4000-4000-8000-000000000300', 'fhc-nav-301-0000-0000-000000000301', 'Publicaciones FHCE', 'publicaciones-fhce', '2025-01-01 00:00:00', FALSE, '2025-04-01 00:00:00', 1)
 ON CONFLICT DO NOTHING;
 
-INSERT INTO public.article (id, uuid, section_id, user_id, institution_id, title, text, date, deleted) VALUES
+INSERT INTO public.article (id, uuid, section_id, user_id, institution_id, title, text, date, deleted, item_order) VALUES
 (100, 'dpa-art-100-0000-0000-000000000100',
  'dpa-sec-100-0000-0000-000000000100', 'a5f6a74c-3004-4c03-8fcb-3a7fe9d19b49', '93j203b4-f63b-4c4a-be05-eae84cef0c0c',
  'Nuevo Modelo Educativo UMSS 2025',
  'La Dirección de Planificación Académica presenta el nuevo Modelo Educativo de la UMSS para la gestión 2025, orientado a la innovación curricular y la formación integral del estudiante universitario.',
- '2025-03-01 09:00:00', FALSE),
+ '2025-03-01 09:00:00', FALSE, 1),
 (101, 'dpa-art-101-0000-0000-000000000101',
  'dpa-sec-101-0000-0000-000000000101', 'a5f6a74c-3004-4c03-8fcb-3a7fe9d19b49', '93j203b4-f63b-4c4a-be05-eae84cef0c0c',
  'Jornadas de Innovación Curricular 2025',
  'Convocatoria a autoridades, docentes y estudiantes para participar en las jornadas académicas de innovación curricular, un espacio de reflexión y construcción colectiva del nuevo modelo educativo.',
- '2025-07-14 08:00:00', FALSE),
+ '2025-07-14 08:00:00', FALSE, 1),
 (200, 'fcy-art-200-0000-0000-000000000200',
  'fcy-sec-200-0000-0000-000000000200', 'cc000200-4000-4000-8000-000000000200', 'cc000011-4000-4000-8000-000000000011',
  'Apertura de Laboratorios de Inteligencia Artificial',
  'La FCyT anuncia la apertura de tres nuevos laboratorios equipados con hardware de última generación para investigación en Inteligencia Artificial y Machine Learning.',
- '2025-04-10 10:00:00', FALSE),
+ '2025-04-10 10:00:00', FALSE, 1),
 (300, 'fhc-art-300-0000-0000-000000000300',
  'fhc-sec-300-0000-0000-000000000300', 'dd000300-4000-4000-8000-000000000300', 'dd000012-4000-4000-8000-000000000012',
  'Convocatoria a Becas de Investigación Humanística 2025',
  'La Facultad de Humanidades y Ciencias de la Educación abre convocatoria para becas de investigación en áreas de lingüística, filosofía y ciencias de la educación.',
- '2025-05-05 09:00:00', FALSE)
+ '2025-05-05 09:00:00', FALSE, 1)
 ON CONFLICT DO NOTHING;
 
 
@@ -246,19 +246,25 @@ ON CONFLICT (uuid) DO NOTHING;
 
 
 -- ********************************************************************************************************************************
--- Phase 2: Add FK uploaded_file_id to media and article_media tables
+-- Phase 2: enlazar media con uploaded_file y retirar file_path (solo si la columna aun existe).
+-- Este script es repetible (R__): se vuelve a ejecutar cada vez que cambia su checksum, y tras la
+-- primera ejecucion file_path ya no existe, por lo que el bloque debe protegerse.
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'media' AND column_name = 'file_path'
+    ) THEN
+        -- Poblar uploaded_file_id a partir de la url guardada en file_path
+        EXECUTE 'UPDATE public.media m
+                 SET uploaded_file_id = uf.id
+                 FROM public.uploaded_file uf
+                 WHERE m.file_path = uf.url_resource';
+        EXECUTE 'ALTER TABLE public.media DROP COLUMN file_path';
+    END IF;
+END $$;
 
--- Populate uploaded_file_id from matching url_resource
-UPDATE public.media m
-SET uploaded_file_id = uf.id
-FROM public.uploaded_file uf
-WHERE m.file_path = uf.url_resource;
-
--- Drop old file_path column
-ALTER TABLE public.media
-DROP COLUMN IF EXISTS file_path;
-
--- Drop deprecated tables
+-- Tablas deprecadas (V6 ya migro sus datos a uploaded_file)
 DROP TABLE IF EXISTS public.image_file;
 DROP TABLE IF EXISTS public.video_file;
 DROP TABLE IF EXISTS public.document_file;
