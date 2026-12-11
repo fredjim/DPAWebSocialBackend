@@ -42,12 +42,16 @@ public class Article {
     @Column(length = 1000)
     private String title;
 
-    @Column(length = 5000)
+    @Column(length = 15000)
     private String text;
 
     @Column()
     @JsonFormat(pattern="yyyy-MM-dd'T'HH:mm:ss")
     private Date date;
+
+    // Posición dentro de la section (1..N)
+    @Column(name = "item_order", nullable = false)
+    private Integer orderIndex = 1;
 
     @OneToMany(mappedBy = "article", cascade = CascadeType.REMOVE)
     @OrderBy("number ASC")
