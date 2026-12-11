@@ -24,6 +24,13 @@ public interface PostRepository extends JpaRepository<Post, Integer> {
     @Query("SELECT p FROM Post p WHERE p.institution.uuid = :tenantId AND p.deleted = false ORDER BY p.post_date DESC")
     Page<Post> findAllPagedByTenant(@Param("tenantId") String tenantId, Pageable pageable);
 
+    // Buscador (/api/v1/search): solo columnas necesarias; el texto del usuario nunca entra a la consulta.
+    @Query("SELECT new com.infsis.socialpagebackend.search.rows.PostSearchRow(p.uuid, t.text, p.post_date) " +
+            "FROM Post p JOIN p.content c JOIN c.text t " +
+            "WHERE p.institution.uuid = :tenantId AND p.deleted = false " +
+            "ORDER BY p.post_date DESC, p.id DESC")
+    List<com.infsis.socialpagebackend.search.rows.PostSearchRow> findSearchRowsByTenant(@Param("tenantId") String tenantId);
+
     @Query("SELECT p FROM Post p WHERE p.institution.uuid = :tenantId AND LOWER(p.content.text.text) LIKE LOWER(CONCAT('%', :text, '%')) ORDER BY p.createdDate DESC")
     List<Post> searchPostsByTextAndTenant(@Param("text") String text, @Param("tenantId") String tenantId);
 

@@ -59,6 +59,9 @@ public class RateLimitingFilter extends OncePerRequestFilter {
         if ("GET".equals(method) && "/api/auth/verify-email".equals(path)) {
             return "verifyEmail";
         }
+        if ("GET".equals(method) && "/api/v1/search".equals(path)) {
+            return "search";
+        }
         return null;
     }
 
@@ -71,6 +74,7 @@ public class RateLimitingFilter extends OncePerRequestFilter {
             case "resetPassword"  -> properties.getResetPassword();
             case "verifyEmail"    -> properties.getVerifyEmail();
             case "refresh"        -> properties.getRefresh();
+            case "search"         -> properties.getSearch();
             default               -> null;
         };
     }

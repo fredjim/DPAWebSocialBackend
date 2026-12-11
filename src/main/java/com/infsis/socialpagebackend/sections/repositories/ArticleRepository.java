@@ -21,6 +21,14 @@ public interface ArticleRepository extends JpaRepository<Article, Integer> {
             "ORDER BY a.orderIndex ASC, a.id ASC")
     List<Article> findBySectionOrdered(String institutionId, String sectionUuid);
 
+    // Buscador (/api/v1/search): solo columnas necesarias; el texto del usuario nunca entra a la consulta.
+    @Query("SELECT new com.infsis.socialpagebackend.search.rows.ArticleSearchRow(" +
+            "a.uuid, a.title, a.text, a.date, s.uuid, s.path, n.path) " +
+            "FROM Article a JOIN a.section s LEFT JOIN s.navItem n " +
+            "WHERE a.institutionId = ?1 AND a.deleted = false AND s.deleted = false " +
+            "ORDER BY a.date DESC, a.id DESC")
+    List<com.infsis.socialpagebackend.search.rows.ArticleSearchRow> findSearchRowsByTenant(String tenantId);
+
     @Query("SELECT COALESCE(MAX(a.orderIndex), 0) FROM Article a WHERE a.section.uuid = ?1 AND a.deleted = false")
     Integer findMaxOrderIndexBySectionUuid(String sectionUuid);
 
