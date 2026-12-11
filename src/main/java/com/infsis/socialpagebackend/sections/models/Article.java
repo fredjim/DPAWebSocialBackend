@@ -42,7 +42,7 @@ public class Article {
     @Column(length = 1000)
     private String title;
 
-    @Column(length = 5000)
+    @Column(length = 15000)
     private String text;
 
     @Column()
