@@ -34,6 +34,7 @@ public class ArticleMapper {
         articleDTO.setTitle(article.getTitle());
         articleDTO.setText(article.getText());
         articleDTO.setDate(article.getDate());
+        articleDTO.setOrderIndex(article.getOrderIndex());
         articleDTO.setUser_id(article.getUsers().getUuid());
         articleDTO.setSection_id(article.getSection().getUuid());
         articleDTO.setMedias(
