@@ -56,8 +56,14 @@ class SearchServiceTest {
                 new ArticleSearchRow("a1", "Misión",
                         "<p>Gestión de la <strong>calidad</strong> universitaria</p>", new Date(), "s1", "mision", "nosotros"),
                 new ArticleSearchRow("a2", "Tarifas",
-                        "<p>Consulte el calendario</p><!--TABLE:{\"v\":1,\"table\":{\"rows\":[[\"matricula\"]]}}-->",
-                        new Date(), "s2", "tarifas", null)));
+                        "<p>Consulte el calendario</p><!--TABLE:{\"v\":1,\"table\":{\"title\":\"Costos\","
+                                + "\"columns\":[\"Carrera\",\"Matrícula\"],\"rows\":[[\"Ingeniería de Sistemas\","
+                                + "{\"text\":\"Ver reglamento\",\"url\":\"https://sitio.com/secreto-url\"}]]}}-->",
+                        new Date(), "s2", "tarifas", null),
+                // Bloque TABLE dañado (sin cierre): se ignora, el cuerpo sigue siendo buscable
+                new ArticleSearchRow("a3", "Aviso",
+                        "<p>Aviso importante</p><!--TABLE:{\"v\":1,\"table\":{\"rows\":[[\"oculto\"",
+                        new Date(), "s3", "aviso", "nosotros")));
         // Contenido de OTRO tenant: el servicio nunca debe pedirlo ni devolverlo
         when(postRepository.findSearchRowsByTenant(OTHER_TENANT)).thenReturn(List.of(
                 new PostSearchRow("x1", "Gestión secreta de otro tenant", new Date())));
@@ -106,9 +112,46 @@ class SearchServiceTest {
     }
 
     @Test
-    void tableBlockContentIsNotSearchable() {
-        assertEquals(0, search("matricula").articles().total());
+    void tableContentIsSearchable_ignoringAccentsAndCase() {
+        assertEquals("a2", search("matricula").articles().items().get(0).uuid());
+        assertEquals(1, search("MATRICULA").articles().total());
+        assertEquals(1, search("ingenieria sistemas").articles().total());
+        assertEquals(1, search("costos").articles().total());
+        // El cuerpo sigue funcionando
         assertEquals(1, search("calendario").articles().total());
+    }
+
+    @Test
+    void allWordsMayBeSplitBetweenBodyAndTable() {
+        // "calendario" está en el cuerpo y "sistemas" en una celda de la tabla
+        assertEquals(1, search("calendario sistemas").articles().total());
+        // "gestion" no está en a2: AND falla
+        assertEquals(0, search("sistemas gestion").articles().total());
+    }
+
+    @Test
+    void tableLinkTextIsSearchable_butItsUrlIsNot() {
+        assertEquals(1, search("reglamento").articles().total());
+        assertEquals(0, search("secreto").articles().total());
+        assertEquals(0, search("https").articles().total());
+    }
+
+    @Test
+    void tableOnlyMatchExcerptIsPlainText_withoutJsonOrMarkers() {
+        String excerpt = search("ingenieria").articles().items().get(0).excerpt();
+
+        assertTrue(excerpt.contains("Ingeniería de Sistemas"));
+        assertFalse(excerpt.contains("<!--"));
+        assertFalse(excerpt.contains("TABLE"));
+        assertFalse(excerpt.contains("{"));
+        assertFalse(excerpt.contains("\"v\""));
+    }
+
+    @Test
+    void corruptTableBlockIsIgnored_butTheBodyStillMatches() {
+        assertEquals("a3", search("importante").articles().items().get(0).uuid());
+        assertEquals(0, search("oculto").articles().total());
+        assertEquals(0, search("table").articles().total());
     }
 
     @Test

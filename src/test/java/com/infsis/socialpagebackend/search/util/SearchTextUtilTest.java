@@ -66,6 +66,84 @@ class SearchTextUtilTest {
         assertTrue(matches(visible, "calendario"));
     }
 
+    private static String withTable(String json) {
+        return "<p>Cuerpo</p><!--TABLE:" + json + "-->";
+    }
+
+    @Test
+    void articleTableText_extractsTitleColumnsAndCells() {
+        String text = withTable("{\"v\":1,\"table\":{\"title\":\"Costos\",\"columns\":[\"Carrera\",\"Matrícula\"],"
+                + "\"rows\":[[\"Sistemas\",\"150 Bs\"],[\"Civil\",\"200 Bs\"]]}}");
+
+        assertEquals("Costos Carrera Matrícula Sistemas 150 Bs Civil 200 Bs", SearchTextUtil.articleTableText(text));
+    }
+
+    @Test
+    void articleTableText_linkCellsContributeTheirTextButNotTheUrl() {
+        String text = withTable("{\"v\":1,\"table\":{\"columns\":[\"Doc\"],"
+                + "\"rows\":[[{\"text\":\"Reglamento\",\"url\":\"https://sitio.com/secreto\"}]]}}");
+
+        String table = SearchTextUtil.articleTableText(text);
+
+        assertEquals("Doc Reglamento", table);
+        assertFalse(table.contains("secreto"));
+    }
+
+    @Test
+    void articleTableText_unescapesTheAngleBracketsEscapedByTheFrontend() {
+        // El frontend guarda "<" y ">" como < y > dentro del JSON
+        String text = withTable("{\"v\":1,\"table\":{\"columns\":[\"a\\u003cb\\u003e\"],\"rows\":[[\"x\"]]}}");
+
+        assertEquals("a<b> x", SearchTextUtil.articleTableText(text));
+    }
+
+    @Test
+    void articleTableText_neverThrows_andIgnoresInvalidBlocks() {
+        assertEquals("", SearchTextUtil.articleTableText(null));
+        assertEquals("", SearchTextUtil.articleTableText("<p>sin tabla</p>"));
+        assertEquals("", SearchTextUtil.articleTableText(withTable("{not json")));
+        assertEquals("", SearchTextUtil.articleTableText(withTable("{\"v\":2,\"table\":{\"columns\":[\"a\"],\"rows\":[[\"b\"]]}}")));
+        assertEquals("", SearchTextUtil.articleTableText(withTable("{\"v\":\"1\",\"table\":{\"columns\":[\"a\"],\"rows\":[[\"b\"]]}}")));
+        assertEquals("", SearchTextUtil.articleTableText(withTable("{\"v\":1}")));
+        assertEquals("", SearchTextUtil.articleTableText(withTable("{\"v\":1,\"table\":[]}")));
+        assertEquals("", SearchTextUtil.articleTableText(withTable("[1,2]")));
+        // Bloque sin cierre
+        assertEquals("", SearchTextUtil.articleTableText("<p>x</p><!--TABLE:{\"v\":1,\"table\":{\"rows\":[[\"a\"]]}}"));
+    }
+
+    @Test
+    void articleTableText_ignoresCellsThatAreNotText() {
+        String text = withTable("{\"v\":1,\"table\":{\"columns\":[\"Col\"],\"rows\":[[1,null,true,\"ok\",{\"url\":\"https://x.com\"},[\"anidada\"]]]}}");
+
+        assertEquals("Col ok", SearchTextUtil.articleTableText(text));
+    }
+
+    @Test
+    void stripArticleTable_cutsFromTheLastMarkerEvenIfTheBlockHasNoClosing() {
+        assertEquals("<p>x</p>", SearchTextUtil.stripArticleTable("<p>x</p><!--TABLE:{\"v\":1"));
+        assertEquals("<p>x</p>", SearchTextUtil.stripArticleTable(withTable("{\"v\":1}").replace("<p>Cuerpo</p>", "<p>x</p>")));
+        assertEquals("<p>sin tabla</p>", SearchTextUtil.stripArticleTable("<p>sin tabla</p>"));
+    }
+
+    @Test
+    void articleSearchableText_isBodyPlusTableText() {
+        String text = "<p>Calendario <strong>académico</strong></p>"
+                + "<!--TABLE:{\"v\":1,\"table\":{\"title\":\"Fechas\",\"columns\":[\"Evento\"],\"rows\":[[\"Matrícula\"]]}}-->";
+
+        String searchable = SearchTextUtil.articleSearchableText(text);
+
+        assertEquals("Calendario académico Fechas Evento Matrícula", searchable);
+        assertTrue(matches(searchable, "matricula"));
+        assertTrue(matches(searchable, "calendario fechas"));
+        assertFalse(matches(searchable, "strong"));
+        assertFalse(matches(searchable, "table"));
+    }
+
+    @Test
+    void articleSearchableText_withoutTableIsJustTheBody() {
+        assertEquals("Hola mundo", SearchTextUtil.articleSearchableText("<p>Hola <b>mundo</b></p>"));
+    }
+
     @Test
     void articleVisibleText_decodesEntitiesAndSeparatesBlocks() {
         String visible = SearchTextUtil.articleVisibleText("<p>Ciencia &amp; Tecnología</p><p>Facultad&nbsp;de&nbsp;Ingeniería</p>");

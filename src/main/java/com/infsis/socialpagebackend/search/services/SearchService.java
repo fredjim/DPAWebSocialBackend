@@ -92,8 +92,9 @@ public class SearchService {
     private PageDTO<ArticleHitDTO> searchArticles(String tenantId, List<String> terms, int page, int size) {
         List<Match<ArticleSearchRow>> matches = new ArrayList<>();
         for (ArticleSearchRow row : articleRepository.findSearchRowsByTenant(tenantId)) {
-            // Texto visible: sin bloque TABLE, sin etiquetas y con entidades decodificadas.
-            String visible = SearchTextUtil.articleVisibleText(row.text());
+            // Texto visible: cuerpo (sin etiquetas, entidades decodificadas) + texto de la tabla (título,
+            // columnas y celdas; nunca el JSON ni las URLs).
+            String visible = SearchTextUtil.articleSearchableText(row.text());
             String foldedBody = SearchTextUtil.fold(visible);
             String foldedTitle = SearchTextUtil.fold(SearchTextUtil.plainVisibleText(row.title()));
             if (SearchTextUtil.matchesAll(foldedTitle + " " + foldedBody, terms)) {
