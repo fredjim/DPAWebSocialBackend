@@ -43,6 +43,9 @@ public class RateLimitProperties {
     /** POST /api/auth/refresh — clientes legítimos refrescan periódicamente. */
     private Rule refresh = new Rule(60, 3600);
 
+    /** GET /api/v1/search — endpoint público que recorre el contenido del tenant (evita raspado/saturación). */
+    private Rule search = new Rule(30, 60);
+
     /** Bloqueo de cuenta (account lockout) por intentos fallidos de login. */
     private Lockout lockout = new Lockout();
 
