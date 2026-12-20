@@ -20,6 +20,7 @@ import com.infsis.socialpagebackend.reactions.repositories.ReplyReactionReposito
 import com.infsis.socialpagebackend.replies.model.Reply;
 import com.infsis.socialpagebackend.replies.repository.ReplyRepository;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -136,6 +137,18 @@ public class ReplyService {
         if (reply == null) {
             throw new NotFoundException("Reply not found with uuid: " ,uuid);
         }
+
+        // Solo el autor de la respuesta o un ADMIN/ROOT pueden eliminarla
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        Users currentUser = userRepository.findByEmail(authentication.getName())
+                .orElseThrow(() -> new NotFoundException("Usuario no encontrado con email: ", authentication.getName()));
+        boolean isOwner = reply.getUser().getUuid().equals(currentUser.getUuid());
+        boolean isAdmin = currentUser.getRoles().stream()
+                .anyMatch(role -> "ADMIN".equals(role.getName()) || "ROOT".equals(role.getName()));
+        if (!isOwner && !isAdmin) {
+            throw new AccessDeniedException("No tienes permiso para eliminar esta respuesta");
+        }
+
         replyRepository.delete(reply);
     }
 
@@ -147,6 +160,7 @@ public class ReplyService {
         dto.setName(reply.getUser().getName());
         dto.setLastName(reply.getUser().getLastName());
         dto.setUser_photo(buildUrlIfPresent(reply.getUser().getPhoto_profile_path()));
+        dto.setUserId(reply.getUser().getUuid());
         dto.setParentReplyUuid(reply.getParentReply() != null ? reply.getParentReply().getUuid() : null);
     
        
