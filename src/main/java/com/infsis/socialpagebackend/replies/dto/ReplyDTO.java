@@ -17,6 +17,8 @@ public class ReplyDTO {
     private String name;
     private String lastName;
     private String user_photo;
+    // uuid del autor: el frontend lo compara con el usuario actual para mostrar el boton de eliminar
+    private String userId;
     private String parentReplyUuid;
     private ReactionCounterDTO reactions;
     private List<ReplyDTO> replies = new ArrayList<>();
