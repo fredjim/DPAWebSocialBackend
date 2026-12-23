@@ -1,5 +1,8 @@
 package com.infsis.socialpagebackend.institutions.dtos;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import java.util.Date;
+
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
@@ -58,5 +61,9 @@ public class InstitutionDTO {
     private String logo_url;
 
     private String background_url;
+
+    // ── Output: solo en el listado de eliminadas (GET /institutions/deleted) ──
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Date deletedAt;
 
 }

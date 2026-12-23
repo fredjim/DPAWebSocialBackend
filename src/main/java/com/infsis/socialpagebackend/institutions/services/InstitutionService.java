@@ -8,10 +8,16 @@ import com.infsis.socialpagebackend.medias.services.FileStorageService;
 import com.infsis.socialpagebackend.exceptions.NotFoundException;
 import com.infsis.socialpagebackend.institutions.models.Institution;
 import com.infsis.socialpagebackend.institutions.repositories.InstitutionRepository;
+import com.infsis.socialpagebackend.authentication.repositories.TokenRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.domain.Example;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 
 import java.util.List;
 import java.util.Optional;
@@ -21,8 +27,16 @@ import java.util.stream.Collectors;
 @Slf4j
 public class InstitutionService {
 
+    // El slug válido solo admite [a-z0-9-], así que "__" nunca choca con un slug real.
+    private static final String DELETED_SLUG_SUFFIX = "__deleted_";
+    private static final String DELETED_SLUG_PATTERN = "__deleted_\\d{14}$";
+    private static final DateTimeFormatter DELETED_SLUG_DATE = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
+
     @Autowired
     private InstitutionRepository institutionRepository;
+
+    @Autowired
+    private TokenRepository tokenRepository;
 
     @Autowired
     private InstitutionMapper institutionMapper;
@@ -124,14 +138,69 @@ public class InstitutionService {
         return institutionMapper.toDTO(institution);
     }
 
+    /**
+     * Desactivación (borrado lógico): oculta la institución, libera su slug renombrándolo
+     * con un sufijo y cierra las sesiones de sus usuarios. Se puede deshacer con restoreInstitution.
+     */
+    @Transactional
     public InstitutionDTO deleteInstitution(String institutionUuid) {
-        Optional<Institution> optionalInstitution = findInstitution(institutionUuid);
+        Institution institution = findInstitution(institutionUuid).get();
 
-        Institution institution = optionalInstitution.get();
-        institutionRepository.delete(institution);
-        log.warn("INSTITUCION_ELIMINADA institucionUuid={} nombre={} slug={}",
-                institution.getUuid(), institution.getName(), institution.getSlug());
+        String originalSlug = institution.getSlug();
+        if (originalSlug != null) {
+            institution.setSlug(originalSlug + DELETED_SLUG_SUFFIX
+                    + LocalDateTime.now().format(DELETED_SLUG_DATE));
+        }
+        institution.setDeleted(true);
+        institutionRepository.save(institution);
+
+        int revoked = tokenRepository.revokeAllByInstitutionId(institution.getUuid());
+        log.warn("INSTITUCION_DESACTIVADA institucionUuid={} nombre={} slug={} tokensRevocados={}",
+                institution.getUuid(), institution.getName(), originalSlug, revoked);
+
+        InstitutionDTO dto = institutionMapper.toDTO(institution);
+        dto.setSlug(originalSlug);
+        return dto;
+    }
+
+    /** Lista las instituciones desactivadas, con su slug original. */
+    public List<InstitutionDTO> getDeletedInstitutions() {
+        return institutionRepository.findAllDeleted().stream()
+                .map(institution -> {
+                    InstitutionDTO dto = institutionMapper.toDTO(institution);
+                    dto.setSlug(originalSlug(institution.getSlug()));
+                    dto.setDeletedAt(institution.getLastModifiedDate());
+                    return dto;
+                })
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * Restaura una institución desactivada y le devuelve su slug original.
+     * Si mientras tanto otra institución activa tomó ese slug, responde 409.
+     */
+    @Transactional
+    public InstitutionDTO restoreInstitution(String institutionUuid) {
+        Institution institution = institutionRepository.findDeletedByUuid(institutionUuid)
+                .orElseThrow(() -> new NotFoundException("Institution", institutionUuid));
+
+        String slug = originalSlug(institution.getSlug());
+        if (slug != null && institutionRepository.findBySlug(slug).isPresent()) {
+            throw new DuplicateKeyException("No se puede restaurar: el slug '" + slug
+                    + "' ya está en uso por otra institución activa.");
+        }
+
+        institution.setSlug(slug);
+        institution.setDeleted(false);
+        institutionRepository.save(institution);
+        log.warn("INSTITUCION_RESTAURADA institucionUuid={} nombre={} slug={}",
+                institution.getUuid(), institution.getName(), slug);
         return institutionMapper.toDTO(institution);
+    }
+
+    /** "foro-economico__deleted_20261222153000" → "foro-economico". */
+    private static String originalSlug(String slug) {
+        return slug == null ? null : slug.replaceFirst(DELETED_SLUG_PATTERN, "");
     }
 
     private UploadedFile resolveFileFromUuid(String uuid) {
