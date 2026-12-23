@@ -143,9 +143,15 @@ public class ReplyService {
         Users currentUser = userRepository.findByEmail(authentication.getName())
                 .orElseThrow(() -> new NotFoundException("Usuario no encontrado con email: ", authentication.getName()));
         boolean isOwner = reply.getUser().getUuid().equals(currentUser.getUuid());
+        boolean isRoot = currentUser.getRoles().stream()
+                .anyMatch(role -> "ROOT".equals(role.getName()));
         boolean isAdmin = currentUser.getRoles().stream()
-                .anyMatch(role -> "ADMIN".equals(role.getName()) || "ROOT".equals(role.getName()));
-        if (!isOwner && !isAdmin) {
+                .anyMatch(role -> "ADMIN".equals(role.getName()));
+        // Un ADMIN solo puede eliminar respuestas de posts de su propia unidad
+        var postInstitution = reply.getComment().getPost().getInstitution();
+        boolean sameTenant = postInstitution != null
+                && postInstitution.getUuid().equals(currentUser.getInstitutionId());
+        if (!isOwner && !isRoot && !(isAdmin && sameTenant)) {
             throw new AccessDeniedException("No tienes permiso para eliminar esta respuesta");
         }
 

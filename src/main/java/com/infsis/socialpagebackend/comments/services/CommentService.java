@@ -114,14 +114,29 @@ public class CommentService {
             throw new NotFoundException("Comment no found", commentUuid);
         }
 
+        if (!comment.getPost().getUuid().equals(postUuid)) {
+            throw new NotFoundException("Comment no found", commentUuid);
+        }
+
         Users user = getCurrentUser();
 
-        if (!comment.getUser().getUuid().equals(user.getUuid())) {
+        // Puede eliminar: el autor, ROOT, o un ADMIN de la misma unidad que el post
+        boolean isOwner = comment.getUser().getUuid().equals(user.getUuid());
+        if (!isOwner && !canModerate(user, comment.getPost())) {
             throw new RuntimeException("No tienes permiso para eliminar este comentario");
         }
 
         commentRepository.delete(comment);
-        log.warn("COMENTARIO_ELIMINADO commentUuid={} autorId={}", commentUuid, user.getUuid());
+        log.warn("COMENTARIO_ELIMINADO commentUuid={} autorId={} eliminadoPor={}",
+                commentUuid, comment.getUser().getUuid(), user.getUuid());
+    }
+
+    private boolean canModerate(Users user, Post post) {
+        boolean isRoot = user.getRoles().stream().anyMatch(r -> "ROOT".equals(r.getName()));
+        if (isRoot) return true;
+        boolean isAdmin = user.getRoles().stream().anyMatch(r -> "ADMIN".equals(r.getName()));
+        String postInstitution = post.getInstitution() != null ? post.getInstitution().getUuid() : null;
+        return isAdmin && postInstitution != null && postInstitution.equals(user.getInstitutionId());
     }
 
     private Users getCurrentUser() {
