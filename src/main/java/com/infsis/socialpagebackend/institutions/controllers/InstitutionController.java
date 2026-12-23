@@ -75,6 +75,19 @@ public class InstitutionController {
         return institutionService.deleteInstitution(institutionUuid);
     }
 
+    /** Papelera: instituciones desactivadas (borrado lógico). */
+    @PreAuthorize("hasAuthority('DELETE_INSTITUTION')")
+    @GetMapping("/deleted")
+    public List<InstitutionDTO> getDeleted() {
+        return institutionService.getDeletedInstitutions();
+    }
+
+    @PreAuthorize("hasAuthority('DELETE_INSTITUTION')")
+    @PutMapping("/{institutionUuid}/restore")
+    public InstitutionDTO restore(@PathVariable String institutionUuid) {
+        return institutionService.restoreInstitution(institutionUuid);
+    }
+
     @GetMapping("/{institutionUuid}/photos")
     public Page<MediaItemDTO> getPhotosByInstitution(
             @PathVariable String institutionUuid,
